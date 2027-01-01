@@ -139,6 +139,11 @@ main { display: grid; gap: clamp(4rem, 9vw, 7rem); padding-block: clamp(2.5rem, 
 .tile img { width: 100%; height: 100%; object-fit: cover; transition: transform 0.6s cubic-bezier(.2,.7,.2,1), opacity 0.4s; }
 @media (hover: hover) { .tile:hover img { transform: scale(1.025); } }
 .tile:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.more-wrap { display: flex; justify-content: center; padding: 2.5rem var(--gutter) 1rem; }
+.more-wrap[hidden] { display: none; }
+.more-btn { font: 500 0.95rem/1 var(--font-mono); letter-spacing: 0.02em; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 999px; padding: 0.95rem 1.6rem; cursor: pointer; }
+.more-btn:hover { border-color: var(--sea); color: var(--sea); }
+.more-btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 .badge {
   position: absolute; left: 0.6rem; bottom: 0.6rem; display: inline-flex; align-items: center; gap: 0.4rem;
   background: rgba(8,16,24,0.72); color: #fff; font-family: var(--font-mono); font-size: 0.75rem;
@@ -212,7 +217,7 @@ footer p { margin: 0; }
 </head>
 <body>
 <header class="cover" id="top">
-  <div class="cover-photo"><img id="cover-img" src="" alt="" fetchpriority="high"></div>
+  <div class="cover-photo"><img id="cover-img" src="media/t/cover-waterfall-1400.jpg" srcset="media/t/cover-waterfall.jpg 900w, media/t/cover-waterfall-1400.jpg 1400w, media/cover-waterfall.jpg 2200w" sizes="100vw" alt="" fetchpriority="high"></div>
   <div class="cover-text">
     <p class="mono">Letters home from Aotearoa New Zealand</p>
     <h1>Matthew <span class="amp">&amp;</span> Lilly in New&nbsp;Zealand</h1>
@@ -3572,7 +3577,7 @@ footer p { margin: 0; }
   const playIcon = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>';
 
   // Cover
-  if (data.cover) { const c = document.getElementById('cover-img'); c.src = data.cover.src; c.alt = data.cover.alt || ''; }
+  if (data.cover) { const c = document.getElementById('cover-img'); if (!c.getAttribute('srcset')) c.src = data.cover.src; c.alt = data.cover.alt || ''; }
 
   // Clock
   const nzFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'Pacific/Auckland', weekday: 'short', hour: 'numeric', minute: '2-digit' });
@@ -3606,17 +3611,25 @@ footer p { margin: 0; }
   const coordStr = (c) => Math.abs(c[0]).toFixed(2) + '°' + (c[0] < 0 ? 'S' : 'N') + '  ' + Math.abs(c[1]).toFixed(2) + '°' + (c[1] < 0 ? 'W' : 'E');
   const galleries = [];
 
-  function makeTile(m, list, idx) {
+  // Each photo and video poster has a 900px copy in media/t/ for the grid; if one is missing, the full photo loads instead.
+  const thumbOf = (src) => src ? src.replace(/^media\/([^/]+\.jpg)$/i, 'media/t/$1') : '';
+  function makeTile(m, list, idx, isLead) {
     const t = el('button', 'tile'); t.type = 'button';
     t.setAttribute('aria-label', (m.type === 'video' ? 'Play video' : 'View photo') + (m.caption ? ': ' + m.caption : ''));
-    const im = el('img'); im.src = m.type === 'video' ? (m.poster || '') : m.src; im.alt = m.type === 'video' ? '' : (m.caption || '');
+    const full = m.type === 'video' ? (m.poster || '') : m.src, small = thumbOf(full);
+    const im = el('img'); im.alt = m.type === 'video' ? '' : (m.caption || '');
+    if (small !== full) {
+      if (isLead) { im.srcset = small + ' 900w, ' + full + ' 1800w'; im.sizes = '(max-width: 68rem) 100vw, 68rem'; }
+      im.addEventListener('error', function retry() { im.removeEventListener('error', retry); im.removeAttribute('srcset'); im.src = full; });
+    }
+    im.src = small || full;
     im.loading = 'lazy'; im.decoding = 'async'; if (m.pos) im.style.objectPosition = m.pos; t.appendChild(im);
     if (m.type === 'video') { const b = el('span', 'badge'); b.innerHTML = playIcon; b.append(m.duration || 'Video'); t.appendChild(b); }
     t.addEventListener('click', () => openLb(list, idx));
     return t;
   }
 
-  entries.forEach((e) => {
+  function renderEntry(e) {
     const d = parseDate(e.date);
     const media = e.media || [];
     const meta = el('div', 'meta mono');
@@ -3639,7 +3652,7 @@ footer p { margin: 0; }
 
     const art = el('article', 'chapter');
     art.appendChild(head);
-    const lead = el('figure', 'lead-photo'); lead.appendChild(makeTile(media[0], media, 0)); art.appendChild(lead);
+    const lead = el('figure', 'lead-photo'); lead.appendChild(makeTile(media[0], media, 0, true)); art.appendChild(lead);
 
     const body = el('div', 'body-grid');
     body.appendChild(story);
@@ -3660,7 +3673,24 @@ footer p { margin: 0; }
       galleries.push({ rows, items: media.slice(1).map((m, i) => ({ m, tile: makeTile(m, media, i + 1) })) });
     }
     main.appendChild(art);
-  });
+  }
+
+  const PAGE = 3;
+  let shown = 0;
+  const moreWrap = el('div', 'more-wrap');
+  const moreBtn = el('button', 'more-btn'); moreBtn.type = 'button';
+  moreWrap.appendChild(moreBtn);
+  main.insertAdjacentElement('afterend', moreWrap);
+  function showMore() {
+    const before = galleries.length;
+    entries.slice(shown, shown + PAGE).forEach(renderEntry);
+    shown = Math.min(entries.length, shown + PAGE);
+    galleries.slice(before).forEach(layout);
+    const left = entries.length - shown;
+    moreWrap.hidden = left <= 0;
+    moreBtn.textContent = 'Show older posts (' + left + ' more)';
+  }
+  moreBtn.addEventListener('click', showMore);
 
   // Justified rows: each row fills the width; a short last row is folded into the one before it.
   function layout(g) {
@@ -3698,7 +3728,7 @@ footer p { margin: 0; }
     });
   }
   const relayout = () => galleries.forEach(layout);
-  relayout();
+  showMore();
   let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(relayout, 80); });
   if ('ResizeObserver' in window) { let lastW = 0; new ResizeObserver(() => { const w = main.clientWidth; if (w !== lastW) { lastW = w; relayout(); } }).observe(main); }
 
